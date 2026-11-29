@@ -2,8 +2,6 @@ import { NextResponse } from 'next/server';
 import { ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { ddb } from '@/lib/aws';
 
-export const dynamic = 'force-dynamic';
-
 export async function GET() {
   try {
     const data = await ddb.send(
@@ -11,7 +9,7 @@ export async function GET() {
     );
 
     const products = (data.Items || []).filter(
-      (item) =>
+      (item: Record<string, unknown>) =>
         !item.isSystemConfig &&
         typeof item.productId === 'string' &&
         !item.productId.startsWith('CONFIG_')
