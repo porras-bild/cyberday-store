@@ -6,7 +6,12 @@ const region = process.env.APP_AWS_REGION || process.env.AWS_REGION || 'us-east-
 const accessKeyId = process.env.APP_AWS_ACCESS_KEY_ID || process.env.AWS_ACCESS_KEY_ID || '';
 const secretAccessKey = process.env.APP_AWS_SECRET_ACCESS_KEY || process.env.AWS_SECRET_ACCESS_KEY || '';
 
-const ddbClient = new DynamoDBClient({ region });
+const credentials =
+  accessKeyId && secretAccessKey
+    ? { accessKeyId, secretAccessKey }
+    : undefined;
+
+const ddbClient = new DynamoDBClient({ region, credentials });
 export const ddb = DynamoDBDocumentClient.from(ddbClient);
 
-export const sqs = new SQSClient({ region });
+export const sqs = new SQSClient({ region, credentials });
