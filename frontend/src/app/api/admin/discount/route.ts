@@ -34,7 +34,7 @@ export async function POST(req: Request) {
     const items = scanRes.Items || [];
     if (items.length === 0) {
       return NextResponse.json(
-        { error: No hay productos registrados en la categoria "". },
+        { error: `No hay productos registrados en la categoria "${category}".` },
         { status: 404 }
       );
     }
@@ -64,8 +64,8 @@ export async function POST(req: Request) {
     return NextResponse.json({
       message:
         pct === 0
-          ? Se restauro el precio original en  producto(s) de .
-          : Descuento del % aplicado a  producto(s) de .,
+          ? `Se restauro el precio original en ${items.length} producto(s) de ${category}.`
+          : `Descuento del ${pct}% aplicado a ${items.length} producto(s) de ${category}.`,
       updatedCount: items.length,
     });
   } catch (error) {

@@ -92,7 +92,7 @@ export async function POST(req: Request) {
       message:
         pct === 0
           ? 'Promocion por cantidad desactivada.'
-          : Promocion activada en  producto(s): al llevar , el siguiente tiene % OFF.,
+          : `Promocion activada en ${selectedIds.length} producto(s): al llevar ${qty}, el siguiente tiene ${pct}% OFF.`,
     });
   } catch (error) {
     console.error('Error guardando promo por volumen:', error);

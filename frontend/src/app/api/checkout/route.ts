@@ -43,11 +43,11 @@ export async function POST(req: Request) {
       const qty = Number(reqItem.quantity);
 
       if (!dbItem || isNaN(qty) || qty <= 0) {
-        return NextResponse.json({ error: Producto invalido:  }, { status: 400 });
+        return NextResponse.json({ error: `Producto invalido: ${reqItem.productId}` }, { status: 400 });
       }
       if (Number(dbItem.stock) < qty) {
         return NextResponse.json(
-          { error: Stock insuficiente para "". Disponible: . },
+          { error: `Stock insuficiente para "${dbItem.name}". Disponible: ${dbItem.stock}.` },
           { status: 409 }
         );
       }
@@ -126,7 +126,7 @@ export async function POST(req: Request) {
     }
     console.error('Error detallado en checkout:', error);
     return NextResponse.json(
-      { error: Error AWS ():  },
+      { error: `Error AWS (${errObj?.name || 'Error'}): ${errObj?.message || 'Error interno procesando la compra.'}` },
       { status: 500 }
     );
   }
