@@ -4,7 +4,9 @@ import { ddb } from '@/lib/aws';
 
 export async function GET(req: Request) {
   const secret = req.headers.get('x-admin-key');
-  if (!secret || secret !== (process.env.ADMIN_PASSWORD || 'admin123')) {
+  const expectedKey = process.env.ADMIN_PASSWORD || process.env.ADMIN_SECRET_KEY || 'admin123';
+
+  if (!secret || secret !== expectedKey) {
     return NextResponse.json({ error: 'No autorizado.' }, { status: 401 });
   }
 
