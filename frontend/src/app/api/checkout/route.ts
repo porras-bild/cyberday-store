@@ -1,20 +1,13 @@
 import { NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
-import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, PutCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
-import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
+import { GetCommand, PutCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { SendMessageCommand } from '@aws-sdk/client-sqs';
+import { ddb, sqs } from '@/lib/aws';
 import { calculateVolumeDiscount, VolumePromoConfig } from '@/lib/volumePromo';
-
-const region = process.env.AWS_REGION || 'us-east-2';
-const ddbClient = new DynamoDBClient({ region });
-const docClient = DynamoDBDocumentClient.from(ddbClient, {
-  marshallOptions: { removeUndefinedValues: true },
-});
-const sqsClient = new SQSClient({ region });
 
 const INVENTORY_TABLE = 'CyberDay_Inventory';
 const ORDERS_TABLE = 'CyberDay_Orders';
-const SQS_QUEUE_URL = process.env.AWS_SQS_QUEUE_URL || '';
+const SQS_QUEUE_URL = process.env.SQS_QUEUE_URL || process.env.AWS_SQS_QUEUE_URL || '';
 
 export async function POST(req: Request) {
   try {
@@ -24,9 +17,9 @@ export async function POST(req: Request) {
     }
 
     const [promoRes, ...productSnapshots] = await Promise.all([
-      docClient.send(new GetCommand({ TableName: INVENTORY_TABLE, Key: { productId: 'CONFIG_VOLUME_PROMO' } })),
+      ddb.send(new GetCommand({ TableName: INVENTORY_TABLE, Key: { productId: 'CONFIG_VOLUME_PROMO' } })),
       ...items.map((it: { productId: string }) =>
-        docClient.send(new GetCommand({ TableName: INVENTORY_TABLE, Key: { productId: it.productId } }))
+        ddb.send(new GetCommand({ TableName: INVENTORY_TABLE, Key: { productId: it.productId } }))
       ),
     ]);
 
@@ -50,11 +43,11 @@ export async function POST(req: Request) {
       const qty = Number(reqItem.quantity);
 
       if (!dbItem || isNaN(qty) || qty <= 0) {
-        return NextResponse.json({ error: `Producto invalido: ${reqItem.productId}` }, { status: 400 });
+        return NextResponse.json({ error: Producto invalido:  }, { status: 400 });
       }
       if (Number(dbItem.stock) < qty) {
         return NextResponse.json(
-          { error: `Stock insuficiente para "${dbItem.name}". Disponible: ${dbItem.stock}.` },
+          { error: Stock insuficiente para "". Disponible: . },
           { status: 409 }
         );
       }
@@ -71,7 +64,7 @@ export async function POST(req: Request) {
 
     const { subtotal, volumeDiscountAmount, finalTotal } = calculateVolumeDiscount(verifiedItems, promoConfig);
 
-    await docClient.send(
+    await ddb.send(
       new TransactWriteCommand({
         TransactItems: verifiedItems.map((item) => ({
           Update: {
@@ -99,11 +92,11 @@ export async function POST(req: Request) {
       createdAt: Date.now(),
     };
 
-    await docClient.send(new PutCommand({ TableName: ORDERS_TABLE, Item: orderPayload }));
+    await ddb.send(new PutCommand({ TableName: ORDERS_TABLE, Item: orderPayload }));
 
     if (SQS_QUEUE_URL) {
       try {
-        await sqsClient.send(
+        await sqs.send(
           new SendMessageCommand({
             QueueUrl: SQS_QUEUE_URL,
             MessageBody: JSON.stringify(orderPayload),
@@ -133,8 +126,8 @@ export async function POST(req: Request) {
     }
     console.error('Error detallado en checkout:', error);
     return NextResponse.json(
-      { error: `Error AWS (${errObj?.name || 'Error'}): ${errObj?.message || 'Error interno procesando la compra.'}` },
+      { error: Error AWS ():  },
       { status: 500 }
     );
   }
-} 
+}

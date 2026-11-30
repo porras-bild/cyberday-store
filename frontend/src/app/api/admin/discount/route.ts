@@ -1,13 +1,7 @@
 import { NextResponse } from 'next/server';
-import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import {
-  DynamoDBDocumentClient,
-  ScanCommand,
-  UpdateCommand,
-} from '@aws-sdk/lib-dynamodb';
+import { ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { ddb } from '@/lib/aws';
 
-const client = new DynamoDBClient({ region: process.env.AWS_REGION || 'us-east-2' });
-const docClient = DynamoDBDocumentClient.from(client);
 const TABLE_NAME = 'CyberDay_Inventory';
 
 export async function POST(req: Request) {
@@ -29,7 +23,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const scanRes = await docClient.send(
+    const scanRes = await ddb.send(
       new ScanCommand({
         TableName: TABLE_NAME,
         FilterExpression: 'category = :cat',
@@ -40,7 +34,7 @@ export async function POST(req: Request) {
     const items = scanRes.Items || [];
     if (items.length === 0) {
       return NextResponse.json(
-        { error: `No hay productos registrados en la categoria "${category}".` },
+        { error: No hay productos registrados en la categoria "". },
         { status: 404 }
       );
     }
@@ -51,7 +45,7 @@ export async function POST(req: Request) {
         const newCyberPrice =
           pct === 0 ? basePrice : Math.round(basePrice * (1 - pct / 100));
 
-        return docClient.send(
+        return ddb.send(
           new UpdateCommand({
             TableName: TABLE_NAME,
             Key: { productId: item.productId },
@@ -70,8 +64,8 @@ export async function POST(req: Request) {
     return NextResponse.json({
       message:
         pct === 0
-          ? `Se restauro el precio original en ${items.length} producto(s) de ${category}.`
-          : `Descuento del ${pct}% aplicado a ${items.length} producto(s) de ${category}.`,
+          ? Se restauro el precio original en  producto(s) de .
+          : Descuento del % aplicado a  producto(s) de .,
       updatedCount: items.length,
     });
   } catch (error) {

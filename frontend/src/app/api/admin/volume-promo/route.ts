@@ -1,19 +1,13 @@
 import { NextResponse } from 'next/server';
-import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import {
-  DynamoDBDocumentClient,
-  GetCommand,
-  PutCommand,
-} from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { ddb } from '@/lib/aws';
 
-const client = new DynamoDBClient({ region: process.env.AWS_REGION || 'us-east-2' });
-const docClient = DynamoDBDocumentClient.from(client);
 const TABLE_NAME = 'CyberDay_Inventory';
 const CONFIG_ID = 'CONFIG_VOLUME_PROMO';
 
 export async function GET() {
   try {
-    const res = await docClient.send(
+    const res = await ddb.send(
       new GetCommand({
         TableName: TABLE_NAME,
         Key: { productId: CONFIG_ID },
@@ -80,7 +74,7 @@ export async function POST(req: Request) {
       );
     }
 
-    await docClient.send(
+    await ddb.send(
       new PutCommand({
         TableName: TABLE_NAME,
         Item: {
@@ -98,7 +92,7 @@ export async function POST(req: Request) {
       message:
         pct === 0
           ? 'Promocion por cantidad desactivada.'
-          : `Promocion activada en ${selectedIds.length} producto(s): al llevar ${qty}, el siguiente tiene ${pct}% OFF.`,
+          : Promocion activada en  producto(s): al llevar , el siguiente tiene % OFF.,
     });
   } catch (error) {
     console.error('Error guardando promo por volumen:', error);
