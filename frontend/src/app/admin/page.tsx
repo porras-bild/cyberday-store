@@ -8,6 +8,8 @@ interface Product {
   name: string;
   category: string;
   cyberPrice: number;
+  originalPrice?: number;
+  discountPercent?: number;
   stock: number;
   imageUrl?: string;
 }
@@ -73,6 +75,17 @@ export default function AdminDashboard() {
   const [period, setPeriod] = useState<ReportPeriod>('month');
   const [currentTime, setCurrentTime] = useState<number>(0);
 
+  // Estados para descuento por categoria
+  const [discountCategory, setDiscountCategory] = useState<string>(DEFAULT_CATEGORIES[0]);
+  const [discountPercent, setDiscountPercent] = useState<string>('15');
+  const [applyingDiscount, setApplyingDiscount] = useState(false);
+
+  // Estados para promocion por cantidad con seleccion de productos
+  const [volMinQty, setVolMinQty] = useState<string>('2');
+  const [volDiscountPct, setVolDiscountPct] = useState<string>('25');
+  const [selectedPromoProducts, setSelectedPromoProducts] = useState<string[]>([]);
+  const [savingVolPromo, setSavingVolPromo] = useState(false);
+
   const [newProd, setNewProd] = useState({
     productId: '',
     name: '',
@@ -91,7 +104,7 @@ export default function AdminDashboard() {
     setLoading(true);
     setAuthError('');
     try {
-      const [prodRes, ordRes, usersRes] = await Promise.all([
+      const [prodRes, ordRes, usersRes, volRes] = await Promise.all([
         fetch('/api/products', { cache: 'no-store' }),
         fetch('/api/admin/orders', {
           headers: { 'x-admin-key': keyToUse },
@@ -101,6 +114,7 @@ export default function AdminDashboard() {
           headers: { 'x-admin-key': keyToUse },
           cache: 'no-store',
         }),
+        fetch('/api/admin/volume-promo', { cache: 'no-store' }),
       ]);
 
       if (ordRes.status === 401) {
@@ -112,6 +126,15 @@ export default function AdminDashboard() {
       const prodData: Product[] = await prodRes.json();
       const ordData: Order[] = await ordRes.json();
       const usersData: RegisteredUser[] = usersRes.ok ? await usersRes.json() : [];
+
+      if (volRes.ok) {
+        const volData = await volRes.json();
+        setVolMinQty(String(volData.minQty || 2));
+        setVolDiscountPct(String(volData.discountPercent || 0));
+        setSelectedPromoProducts(
+          Array.isArray(volData.eligibleProductIds) ? volData.eligibleProductIds : []
+        );
+      }
 
       const sortedProds = Array.isArray(prodData)
         ? prodData.sort((a, b) => a.stock - b.stock)
@@ -141,6 +164,78 @@ export default function AdminDashboard() {
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
     loadDashboardData(adminKey);
+  };
+
+  const handleApplyCategoryDiscount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setApplyingDiscount(true);
+    setBanner(null);
+
+    try {
+      const res = await fetch('/api/admin/discount', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-key': adminKey,
+        },
+        body: JSON.stringify({
+          category: discountCategory,
+          discountPercent: Number(discountPercent),
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setBanner({ type: 'err', text: data.error || 'No se pudo aplicar el descuento.' });
+      } else {
+        setBanner({ type: 'ok', text: data.message });
+        loadDashboardData(adminKey);
+      }
+    } catch {
+      setBanner({ type: 'err', text: 'Error de red al aplicar descuento.' });
+    } finally {
+      setApplyingDiscount(false);
+    }
+  };
+
+  const togglePromoProduct = (productId: string) => {
+    setSelectedPromoProducts((prev) =>
+      prev.includes(productId)
+        ? prev.filter((id) => id !== productId)
+        : [...prev, productId]
+    );
+  };
+
+  const handleSaveVolumePromo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingVolPromo(true);
+    setBanner(null);
+
+    try {
+      const res = await fetch('/api/admin/volume-promo', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-key': adminKey,
+        },
+        body: JSON.stringify({
+          minQty: Number(volMinQty),
+          discountPercent: Number(volDiscountPct),
+          eligibleProductIds: selectedPromoProducts,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setBanner({ type: 'err', text: data.error || 'Error guardando promocion.' });
+      } else {
+        setBanner({ type: 'ok', text: data.message });
+      }
+    } catch {
+      setBanner({ type: 'err', text: 'Error de red al guardar promocion.' });
+    } finally {
+      setSavingVolPromo(false);
+    }
   };
 
   const handleSaveStock = async (productId: string) => {
@@ -220,6 +315,11 @@ export default function AdminDashboard() {
       setBanner({ type: 'err', text: 'Error de red.' });
     }
   };
+
+  const availableCategories = useMemo(() => {
+    const fromDb = products.map((p) => p.category);
+    return Array.from(new Set([...DEFAULT_CATEGORIES, ...fromDb]));
+  }, [products]);
 
   const lowStockProducts = useMemo(
     () => products.filter((p) => p.stock <= 5),
@@ -320,7 +420,7 @@ export default function AdminDashboard() {
   }, [orders, period, currentTime]);
 
   const exportCSV = () => {
-    const headers = ['OrderID', 'Fecha', 'Cliente', 'Direccion', 'Estado', 'Total_USD'];
+    const headers = ['OrderID', 'Fecha', 'Cliente', 'Direccion', 'Estado', 'Total_PEN'];
     const rows = reportData.filteredOrders.map((o) => [
       o.orderId,
       new Date(o.createdAt).toLocaleString('es-PE'),
@@ -481,6 +581,194 @@ export default function AdminDashboard() {
 
         {activeTab === 'inventory' && (
           <div className="space-y-8">
+            {/* Modulo 1: Descuento por Categoria */}
+            <section className="bg-slate-900 border border-cyan-800/60 rounded-xl p-6">
+              <div className="mb-4">
+                <h2 className="text-lg font-bold text-cyan-300">
+                  Generar Descuento Cyber por Categoria
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Aplica un porcentaje de descuento sobre el precio base de todos los productos de una categoria. Usa 0% para restaurar precios originales.
+                </p>
+              </div>
+
+              <form
+                onSubmit={handleApplyCategoryDiscount}
+                className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end"
+              >
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Categoria</label>
+                  <select
+                    value={discountCategory}
+                    onChange={(e) => setDiscountCategory(e.target.value)}
+                    className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100"
+                  >
+                    {availableCategories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Porcentaje de descuento (%)
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    max={90}
+                    value={discountPercent}
+                    onChange={(e) => setDiscountPercent(e.target.value)}
+                    placeholder="Ej. 20"
+                    className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-sm"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={applyingDiscount}
+                  className="py-2.5 px-4 bg-cyan-500 hover:bg-cyan-400 disabled:bg-slate-800 text-slate-950 font-bold rounded-lg text-sm transition cursor-pointer"
+                >
+                  {applyingDiscount ? 'Aplicando...' : `Aplicar ${discountPercent || 0}% Descuento`}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={applyingDiscount}
+                  onClick={() => setDiscountPercent('0')}
+                  className="py-2.5 px-4 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold rounded-lg text-xs transition cursor-pointer"
+                >
+                  Preparar Restauracion (0%)
+                </button>
+              </form>
+            </section>
+
+            {/* Modulo 2: Promocion por Cantidad con Seleccion de Productos */}
+            <section className="bg-slate-900 border border-emerald-800/60 rounded-xl p-6">
+              <div className="mb-4">
+                <h2 className="text-lg font-bold text-emerald-300">
+                  Promocion por Cantidad: Descuento en el Siguiente Producto
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Configura la cantidad minima, el % de descuento y marca que productos participan. Si un producto tiene descuento por categoria activo, no acumulara esta promocion.
+                </p>
+              </div>
+
+              <form onSubmit={handleSaveVolumePromo} className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Si compra esta cantidad de productos:
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      max={20}
+                      value={volMinQty}
+                      onChange={(e) => setVolMinQty(e.target.value)}
+                      className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      % de descuento en el siguiente producto:
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min={0}
+                      max={90}
+                      value={volDiscountPct}
+                      onChange={(e) => setVolDiscountPct(e.target.value)}
+                      className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-sm"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingVolPromo}
+                    className="py-2.5 px-4 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg text-sm transition cursor-pointer"
+                  >
+                    {savingVolPromo
+                      ? 'Guardando...'
+                      : `Guardar Regla (${selectedPromoProducts.length} elegidos)`}
+                  </button>
+                </div>
+
+                <div className="border-t border-slate-800 pt-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <span className="text-xs font-bold text-slate-300">
+                      Selecciona los productos donde aplica la promocion:
+                    </span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedPromoProducts(
+                            products
+                              .filter((p) => !p.discountPercent || p.discountPercent <= 0)
+                              .map((p) => p.productId)
+                          )
+                        }
+                        className="text-xs text-cyan-400 hover:underline cursor-pointer"
+                      >
+                        Marcar sin dcto. categoria
+                      </button>
+                      <span className="text-slate-600">|</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPromoProducts([])}
+                        className="text-xs text-slate-400 hover:underline cursor-pointer"
+                      >
+                        Limpiar seleccion
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto pr-1">
+                    {products.map((prod) => {
+                      const checked = selectedPromoProducts.includes(prod.productId);
+                      const hasCatDiscount = (prod.discountPercent || 0) > 0;
+
+                      return (
+                        <label
+                          key={prod.productId}
+                          className={`flex items-start gap-2.5 p-2.5 rounded-lg border text-xs cursor-pointer transition ${
+                            checked
+                              ? 'bg-emerald-950/40 border-emerald-600 text-white'
+                              : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => togglePromoProduct(prod.productId)}
+                            className="mt-0.5 accent-emerald-500 cursor-pointer"
+                          />
+                          <div className="leading-tight">
+                            <p className="font-bold">{prod.name}</p>
+                            <p className="text-[11px] text-slate-400 mt-0.5">
+                              {prod.category} · S/ {prod.cyberPrice}
+                            </p>
+                            {hasCatDiscount && (
+                              <span className="inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800">
+                                Tiene -{prod.discountPercent}% categoria (no acumula)
+                              </span>
+                            )}
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              </form>
+            </section>
+
             {lowStockProducts.length > 0 && (
               <section className="bg-rose-950/30 border border-rose-800/80 rounded-xl p-5">
                 <h2 className="text-base font-bold text-rose-300 mb-3">
@@ -536,6 +824,7 @@ export default function AdminDashboard() {
                     {products.map((prod) => {
                       const draft = stockDrafts[prod.productId] ?? prod.stock;
                       const changed = draft !== prod.stock;
+                      const hasDiscount = (prod.discountPercent || 0) > 0 && prod.originalPrice;
 
                       return (
                         <tr key={prod.productId} className="hover:bg-slate-800/40">
@@ -544,7 +833,19 @@ export default function AdminDashboard() {
                             <p className="text-xs text-slate-500">{prod.productId}</p>
                           </td>
                           <td className="p-4 text-slate-300">{prod.category}</td>
-                          <td className="p-4 font-bold text-emerald-400">${prod.cyberPrice}</td>
+                          <td className="p-4">
+                            <span className="font-bold text-emerald-400">S/ {prod.cyberPrice}</span>
+                            {hasDiscount && (
+                              <div className="flex items-center gap-1.5 mt-0.5">
+                                <span className="text-xs line-through text-slate-500">
+                                  S/ {prod.originalPrice}
+                                </span>
+                                <span className="text-[11px] font-bold px-1.5 py-0.2 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
+                                  -{prod.discountPercent}%
+                                </span>
+                              </div>
+                            )}
+                          </td>
                           <td className="p-4">
                             {prod.stock === 0 ? (
                               <span className="px-2.5 py-1 text-xs font-bold rounded bg-rose-950 text-rose-400 border border-rose-800">
@@ -655,7 +956,7 @@ export default function AdminDashboard() {
                     type="number"
                     required
                     min={1}
-                    placeholder="Precio ($)"
+                    placeholder="Precio (S/)"
                     value={newProd.cyberPrice}
                     onChange={(e) => setNewProd({ ...newProd, cyberPrice: e.target.value })}
                     className="px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm"
@@ -754,7 +1055,7 @@ export default function AdminDashboard() {
                           <span className="px-2.5 py-1 text-xs font-bold rounded bg-emerald-950 text-emerald-400 border border-emerald-800">
                             {ord.status}
                           </span>
-                          <p className="text-lg font-extrabold text-emerald-400 mt-1">${total}</p>
+                          <p className="text-lg font-extrabold text-emerald-400 mt-1">S/ {total}</p>
                           <p className="text-xs text-slate-500">
                             {ord.createdAt
                               ? new Date(ord.createdAt).toLocaleString('es-PE')
@@ -770,7 +1071,7 @@ export default function AdminDashboard() {
                               <span>
                                 {item.quantity}x {item.name}
                               </span>
-                              <span className="font-semibold">${item.price * item.quantity}</span>
+                              <span className="font-semibold">S/ {item.price * item.quantity}</span>
                             </div>
                           ))
                         ) : (
@@ -778,7 +1079,7 @@ export default function AdminDashboard() {
                             <span>
                               {ord.quantity || 1}x {ord.productId}
                             </span>
-                            <span className="font-semibold">${total}</span>
+                            <span className="font-semibold">S/ {total}</span>
                           </div>
                         )}
                       </div>
@@ -833,7 +1134,7 @@ export default function AdminDashboard() {
                           </span>
                         </td>
                         <td className="p-4 text-right font-bold text-emerald-400">
-                          ${u.totalSpent.toLocaleString()}
+                          S/ {u.totalSpent.toLocaleString()}
                         </td>
                         <td className="p-4 text-right text-xs text-slate-400">
                           {u.createdAt
@@ -888,7 +1189,7 @@ export default function AdminDashboard() {
               <div className="bg-slate-900 border border-slate-800 p-6 rounded-xl">
                 <span className="text-xs text-slate-400 uppercase font-bold">Ingresos Totales</span>
                 <p className="text-3xl font-extrabold text-emerald-400 mt-2">
-                  ${reportData.totalRevenue.toLocaleString()}
+                  S/ {reportData.totalRevenue.toLocaleString()}
                 </p>
               </div>
 
@@ -935,7 +1236,7 @@ export default function AdminDashboard() {
                         <td className="p-4 font-bold text-white">{item.name}</td>
                         <td className="p-4 text-slate-300">{item.units} unid.</td>
                         <td className="p-4 text-right font-bold text-emerald-400">
-                          ${item.revenue.toLocaleString()}
+                          S/ {item.revenue.toLocaleString()}
                         </td>
                       </tr>
                     ))}

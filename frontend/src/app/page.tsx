@@ -1,12 +1,15 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { calculateVolumeDiscount, VolumePromoConfig } from '@/lib/volumePromo';
 
 interface Product {
   productId: string;
   name: string;
   category: string;
   cyberPrice: number;
+  originalPrice?: number;
+  discountPercent?: number;
   stock: number;
   imageUrl?: string;
 }
@@ -22,6 +25,8 @@ interface CartItem {
   productId: string;
   name: string;
   price: number;
+  originalPrice?: number;
+  discountPercent?: number;
   quantity: number;
   maxStock: number;
 }
@@ -39,6 +44,7 @@ const FALLBACK_IMAGE = '/productos/no-image.jpg';
 
 export default function CyberDayStore() {
   const [products, setProducts] = useState<Product[]>([]);
+  const [volumePromo, setVolumePromo] = useState<VolumePromoConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState<string>('Todas');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -55,10 +61,18 @@ export default function CyberDayStore() {
 
   const fetchProducts = async () => {
     try {
-      const res = await fetch('/api/products', { cache: 'no-store' });
+      const [res, promoRes] = await Promise.all([
+        fetch('/api/products', { cache: 'no-store' }),
+        fetch('/api/admin/volume-promo', { cache: 'no-store' }),
+      ]);
+
       const data = await res.json();
       if (Array.isArray(data)) {
         setProducts(data.sort((a, b) => a.name.localeCompare(b.name)));
+      }
+
+      if (promoRes.ok) {
+        setVolumePromo(await promoRes.json());
       }
     } catch {
       setFeedback({ type: 'err', text: 'Error cargando el inventario desde DynamoDB.' });
@@ -121,7 +135,13 @@ export default function CyberDayStore() {
         if (existing.quantity >= product.stock) return prev;
         return prev.map((item) =>
           item.productId === product.productId
-            ? { ...item, quantity: item.quantity + 1 }
+            ? {
+                ...item,
+                price: product.cyberPrice,
+                originalPrice: product.originalPrice,
+                discountPercent: product.discountPercent,
+                quantity: item.quantity + 1,
+              }
             : item
         );
       }
@@ -131,6 +151,8 @@ export default function CyberDayStore() {
           productId: product.productId,
           name: product.name,
           price: product.cyberPrice,
+          originalPrice: product.originalPrice,
+          discountPercent: product.discountPercent,
           quantity: 1,
           maxStock: product.stock,
         },
@@ -183,7 +205,7 @@ export default function CyberDayStore() {
       } else {
         setFeedback({
           type: 'ok',
-          text: `Orden ${result.orderId.slice(0, 8)}... confirmada por $${result.total}. Envio a: ${user.address}`,
+          text: `Orden ${result.orderId.slice(0, 8)}... confirmada por S/ ${result.total}. Envio a: ${user.address}`,
         });
         setCart([]);
         localStorage.removeItem('cyberday_cart');
@@ -197,6 +219,21 @@ export default function CyberDayStore() {
     }
   };
 
+  const discountedCategories = Array.from(
+    products
+      .reduce((map, p) => {
+        const pct = p.discountPercent || 0;
+        if (pct > 0) {
+          const currentMax = map.get(p.category) || 0;
+          if (pct > currentMax) {
+            map.set(p.category, pct);
+          }
+        }
+        return map;
+      }, new Map<string, number>())
+      .entries()
+  );
+
   const categories = ['Todas', ...Array.from(new Set(products.map((p) => p.category)))];
   const filteredProducts =
     selectedCategory === 'Todas'
@@ -204,11 +241,49 @@ export default function CyberDayStore() {
       : products.filter((p) => p.category === selectedCategory);
 
   const totalItems = cart.reduce((sum, i) => sum + i.quantity, 0);
-  const totalAmount = cart.reduce((sum, i) => sum + i.price * i.quantity, 0);
+  const {
+    subtotal,
+    volumeDiscountAmount,
+    discountedUnits,
+    finalTotal,
+    unitsNeededForPromo,
+    hasEligibleItems,
+    hasExcludedCategoryItems,
+  } = calculateVolumeDiscount(cart, volumePromo);
 
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100 p-6 md:p-8">
-      <div className="max-w-6xl mx-auto">
+    <main className="min-h-screen bg-slate-950 text-slate-100">
+      {/* Banner superior Black Friday en ingles */}
+      {discountedCategories.length > 0 && (
+        <div className="bg-gradient-to-r from-rose-700 via-red-600 to-amber-600 text-white px-4 py-3 border-b border-rose-400/30 shadow-lg">
+          <div className="max-w-6xl mx-auto flex flex-col md:flex-row items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-center md:text-left">
+              <span className="px-2.5 py-0.5 text-xs font-black uppercase tracking-wider bg-slate-950 text-amber-400 rounded-md shadow">
+                BLACK FRIDAY
+              </span>
+              <p className="text-sm font-bold">
+                Active deals in the following categories:
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {discountedCategories.map(([cat, pct]) => (
+                <button
+                  key={cat}
+                  onClick={() => setSelectedCategory(cat)}
+                  title={`Filter products in ${cat}`}
+                  className="px-3 py-1 rounded-full text-xs font-extrabold bg-slate-950/90 hover:bg-slate-900 text-white border border-white/20 transition cursor-pointer flex items-center gap-1.5"
+                >
+                  <span>{cat}</span>
+                  <span className="text-amber-400">-{pct}%</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="max-w-6xl mx-auto p-6 md:p-8">
         <header className="flex flex-col md:flex-row md:items-center md:justify-between border-b border-slate-800 pb-6 mb-8 gap-4">
           <div>
             <span className="text-xs font-bold uppercase tracking-widest text-cyan-400">
@@ -294,6 +369,15 @@ export default function CyberDayStore() {
                 const inCart = cart.find((c) => c.productId === item.productId);
                 const reachedMax = inCart ? inCart.quantity >= item.stock : false;
                 const imgUrl = item.imageUrl || PRODUCT_IMAGES[item.productId] || FALLBACK_IMAGE;
+                const hasDiscount =
+                  (item.discountPercent || 0) > 0 &&
+                  typeof item.originalPrice === 'number' &&
+                  item.originalPrice > item.cyberPrice;
+
+                const isEligibleForVolumePromo =
+                  volumePromo?.active &&
+                  volumePromo.eligibleProductIds.includes(item.productId) &&
+                  !hasDiscount;
 
                 return (
                   <div
@@ -312,13 +396,45 @@ export default function CyberDayStore() {
                         <span className="absolute top-3 left-3 text-xs font-semibold px-2.5 py-1 rounded bg-slate-950/80 backdrop-blur text-cyan-300 border border-slate-800">
                           {item.category}
                         </span>
+
+                        {hasDiscount && (
+                          <span className="absolute top-3 right-3 text-xs font-extrabold px-2.5 py-1 rounded bg-rose-600 text-white shadow-md">
+                            -{item.discountPercent}% OFF
+                          </span>
+                        )}
                       </div>
 
                       <div className="p-6 pb-0">
                         <h2 className="text-lg font-bold text-white leading-snug">{item.name}</h2>
-                        <p className="text-3xl font-extrabold text-emerald-400 mt-3">
-                          ${item.cyberPrice}
-                        </p>
+
+                        {isEligibleForVolumePromo && (
+                          <span className="inline-block mt-1.5 text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700/70">
+                            Lleva {volumePromo.minQty} y obten -{volumePromo.discountPercent}% en el siguiente
+                          </span>
+                        )}
+
+                        {hasDiscount ? (
+                          <div className="mt-3 space-y-0.5">
+                            <p className="text-xs text-slate-400">
+                              Antes:{' '}
+                              <span className="line-through font-medium">
+                                S/ {item.originalPrice}
+                              </span>
+                            </p>
+                            <div className="flex items-baseline gap-2">
+                              <span className="text-xs font-bold uppercase text-emerald-400">
+                                Ahora:
+                              </span>
+                              <p className="text-3xl font-extrabold text-emerald-400">
+                                S/ {item.cyberPrice}
+                              </p>
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="text-3xl font-extrabold text-emerald-400 mt-3">
+                            S/ {item.cyberPrice}
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -470,43 +586,104 @@ export default function CyberDayStore() {
                   Aun no has agregado productos a tu carrito.
                 </p>
               ) : (
-                <div className="space-y-4 overflow-y-auto max-h-[55vh] pr-1">
-                  {cart.map((item) => (
-                    <div
-                      key={item.productId}
-                      className="flex items-center justify-between bg-slate-950 border border-slate-800 p-3.5 rounded-xl"
-                    >
-                      <div>
-                        <p className="font-semibold text-sm text-white">{item.name}</p>
-                        <p className="text-xs text-emerald-400 font-bold mt-1">
-                          ${item.price} c/u
-                        </p>
-                      </div>
+                <div className="space-y-4 overflow-y-auto max-h-[50vh] pr-1">
+                  {cart.map((item) => {
+                    const itemHasDiscount =
+                      (item.discountPercent || 0) > 0 &&
+                      typeof item.originalPrice === 'number' &&
+                      item.originalPrice > item.price;
 
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => updateCartQty(item.productId, -1)}
-                          className="w-7 h-7 rounded bg-slate-800 hover:bg-slate-700 font-bold cursor-pointer"
-                        >
-                          -
-                        </button>
-                        <span className="text-sm font-bold w-5 text-center">{item.quantity}</span>
-                        <button
-                          onClick={() => updateCartQty(item.productId, 1)}
-                          disabled={item.quantity >= item.maxStock}
-                          className="w-7 h-7 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 font-bold cursor-pointer"
-                        >
-                          +
-                        </button>
+                    return (
+                      <div
+                        key={item.productId}
+                        className="flex items-center justify-between bg-slate-950 border border-slate-800 p-3.5 rounded-xl"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <p className="font-semibold text-sm text-white">{item.name}</p>
+                            {itemHasDiscount && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-600 text-white">
+                                -{item.discountPercent}%
+                              </span>
+                            )}
+                          </div>
+
+                          {itemHasDiscount ? (
+                            <div className="text-xs mt-1 space-x-2">
+                              <span className="text-slate-500 line-through">
+                                Antes: S/ {item.originalPrice}
+                              </span>
+                              <span className="text-emerald-400 font-bold">
+                                Ahora: S/ {item.price} c/u
+                              </span>
+                            </div>
+                          ) : (
+                            <p className="text-xs text-emerald-400 font-bold mt-1">
+                              S/ {item.price} c/u
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => updateCartQty(item.productId, -1)}
+                            className="w-7 h-7 rounded bg-slate-800 hover:bg-slate-700 font-bold cursor-pointer"
+                          >
+                            -
+                          </button>
+                          <span className="text-sm font-bold w-5 text-center">{item.quantity}</span>
+                          <button
+                            onClick={() => updateCartQty(item.productId, 1)}
+                            disabled={item.quantity >= item.maxStock}
+                            className="w-7 h-7 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 font-bold cursor-pointer"
+                          >
+                            +
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
 
             {cart.length > 0 && (
               <div className="border-t border-slate-800 pt-4">
+                {volumePromo?.active && hasEligibleItems && (
+                  <div className="mb-3 p-2.5 rounded-lg bg-emerald-950/60 border border-emerald-700/70 text-xs space-y-1">
+                    {volumeDiscountAmount > 0 ? (
+                      <p className="text-emerald-300 font-bold">
+                        Promo aplicada: -{volumePromo.discountPercent}% en {discountedUnits} producto(s) adicional(es) (-S/ {volumeDiscountAmount})
+                      </p>
+                    ) : (
+                      <p className="text-cyan-300">
+                        Lleva {volumePromo.minQty} producto(s) elegibles y obten{' '}
+                        <span className="font-bold">{volumePromo.discountPercent}% OFF</span> en el siguiente
+                        {unitsNeededForPromo > 0 && ` (te falta ${unitsNeededForPromo} unidad)`}.
+                      </p>
+                    )}
+
+                    {hasExcludedCategoryItems && (
+                      <p className="text-[11px] text-amber-300/90">
+                        * No acumulable: los productos con descuento por categoria mantienen su oferta individual.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {volumeDiscountAmount > 0 && (
+                  <div className="space-y-1 mb-2 text-xs">
+                    <div className="flex justify-between text-slate-400">
+                      <span>Subtotal:</span>
+                      <span>S/ {subtotal}</span>
+                    </div>
+                    <div className="flex justify-between text-emerald-400 font-bold">
+                      <span>Descuento por cantidad (-{volumePromo?.discountPercent}%):</span>
+                      <span>- S/ {volumeDiscountAmount}</span>
+                    </div>
+                  </div>
+                )}
+
                 {user && (
                   <div className="mb-3 p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs">
                     <span className="text-slate-400 block">Enviar a:</span>
@@ -516,7 +693,7 @@ export default function CyberDayStore() {
 
                 <div className="flex justify-between items-center mb-4">
                   <span className="text-slate-400 text-sm">Total a pagar:</span>
-                  <span className="text-2xl font-extrabold text-emerald-400">${totalAmount}</span>
+                  <span className="text-2xl font-extrabold text-emerald-400">S/ {finalTotal}</span>
                 </div>
 
                 <button
