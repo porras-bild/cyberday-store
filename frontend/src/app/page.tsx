@@ -259,10 +259,10 @@ export default function CyberDayStore() {
           <div className="max-w-6xl mx-auto flex flex-col md:flex-row items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 text-center md:text-left">
               <span className="px-2.5 py-0.5 text-xs font-black uppercase tracking-wider bg-slate-950 text-amber-400 rounded-md shadow">
-                BLACK FRIDAY
+                ÚLTIMOS DÍAS
               </span>
               <p className="text-sm font-bold">
-                Active deals in the following categories:
+                Ofertas activas en las siguientes categorías:
               </p>
             </div>
 
