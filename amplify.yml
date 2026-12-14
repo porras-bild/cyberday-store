@@ -1,0 +1,18 @@
+﻿version: 1
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - cd frontend
+        - npm ci
+    build:
+      commands:
+        - env | grep -e APP_AWS_ -e SQS_QUEUE_URL -e ADMIN_PASSWORD >> .env.production
+        - npm run build
+  artifacts:
+    baseDirectory: frontend/.next
+    files:
+      - '**/*'
+  cache:
+    paths:
+      - frontend/node_modules/**/*
